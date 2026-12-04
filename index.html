@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Graphic Score — Timed Parts</title>
+<style>
+  body {
+    margin: 0;
+    font-family: system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 20px;
+    background: #f5f4f8;
+    color: #22222a;
+    transition: background 0.25s, color 0.25s;
+  }
+
+  /* ---------- tabs ---------- */
+  .tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+  .tabs button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    padding: 8px 14px;
+    font-size: 0.95rem;
+    cursor: pointer;
+    color: inherit;
+    opacity: 0.6;
+    border-bottom: 3px solid transparent;
+  }
+  .tabs button.active {
+    opacity: 1;
+    font-weight: 600;
+    border-bottom-color: #6d4aff;
+    color: #6d4aff;
+  }
+  .tabs button .dot {
+    display: inline-block;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: transparent;
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+  .tabs button.turn .dot { background: #ff5a5a; }  /* red within +/-5 s of a cue */
+
+  /* ---------- image area (anchors the timer) ---------- */
+  .stage {
+    position: relative;
+    width: 100%;
+    max-width: 900px;
+  }
+  .stage img, .stage svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #ffffff;
+    box-shadow: 0 2px 14px rgba(30,20,60,0.15);
+    transition: background 0.25s, filter 0.25s;
+  }
+
+  /* brief highlight when the page auto-turns */
+  @keyframes turnpulse {
+    0%   { outline: 4px solid #6d4aff; outline-offset: -4px; }
+    100% { outline: 4px solid transparent; outline-offset: -4px; }
+  }
+  .turning { animation: turnpulse 0.9s ease-out; }
+
+  /* ---------- timer overlay, top-left ON the image ---------- */
+  .timer {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(255,255,255,0.92);
+    border: 1px solid #d5d2e0;
+    border-radius: 10px;
+    padding: 6px 12px;
+    box-shadow: 0 1px 6px rgba(30,20,60,0.15);
+    font-variant-numeric: tabular-nums;
+    z-index: 2;
+  }
+  .timer .clock { font-size: 1.3rem; font-weight: 600; min-width: 78px; }
+  .timer button {
+    appearance: none;
+    border: none;
+    background: #6d4aff;
+    color: #fff;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .timer button.reset {
+    background: transparent;
+    color: inherit;
+    border: 1px solid #c9c5da;
+  }
+  .timer.running { border-color: #6d4aff; }
+
+  /* ---------- bottom controls ---------- */
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .controls button {
+    border: 1px solid #ccc;
+    background: transparent;
+    color: inherit;
+    border-radius: 999px;
+    padding: 6px 16px;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+
+  /* ---------- dark mode ----------
+     filter inverts the element's WHOLE render (background included),
+     so the img gets NO background here — dark canvas = body behind it. */
+  html.dark body   { background: #14131a; color: #e8e7ef; }
+  html.dark .stage img,
+  html.dark .stage svg {
+    filter: invert(1) hue-rotate(180deg);
+    background: transparent;
+    box-shadow: none;
+  }
+  html.dark .timer { background: rgba(20,19,26,0.92); border-color: #322f42; }
+  html.dark .timer .reset { border-color: #322f42; }
+  html.dark .controls button { border-color: #322f42; }
+</style>
+</head>
+<body>
+
+  <!-- ======= instrument tabs (dot = red within +/-5 s of a cue) ======= -->
+  <nav class="tabs" id="tabs"></nav>
+
+  <!-- ======= image + floating timer ======= -->
+  <div class="stage">
+    <div class="timer" id="timerBox">
+      <span class="clock" id="clock">00:00</span>
+      <button id="startBtn">Start</button>
+      <button class="reset" id="resetBtn">Reset</button>
+    </div>
+    <img id="pageImg" src="fl-p1.svg" alt="Score page">
+  </div>
+
+  <!-- ======= global controls ======= -->
+  <div class="controls">
+    <button onclick="document.documentElement.classList.toggle('dark')">Toggle dark mode</button>
+  </div>
+
+<script>
+/* ============================================================
+   PER-PLAYER TIMELINES  (from Cues-3.csv)
+   Explicit page ids: each entry is ["mm:ss", "page-file"],
+   ".svg" is appended automatically.
+   Repeated page entries are kept: they don't change the image
+   but the red dot still fires around them.
+   ============================================================ */
+const PARTS = [
+  { name: "Fl.",
+    cues: [["00:00","fl-p1"],["02:30","fl-p2"],["04:00","fl-p3"],
+           ["06:45","fl-p4"],["09:45","fl-p5"],["11:00","fl-p5"]] },
+  { name: "Sax 1",
+    cues: [["00:00","sax1-p1"],["03:00","sax1-p2"],["05:00","sax1-p3"],
+           ["07:45","sax1-p4"],["09:30","sax1-p5"],["11:10","sax1-p5"]] },
+  { name: "Sax 2",
+    cues: [["00:00","sax2-p1"],["03:15","sax2-p2"],["05:00","sax2-p3"],
+           ["06:30","sax2-p4"],["10:00","sax2-p5"],["11:10","sax2-p5"]] },
+  { name: "Sax 3",
+    cues: [["00:00","sax3-p1"],["03:15","sax3-p2"],["05:00","sax3-p3"],
+           ["05:45","sax3-p4"],["10:30","sax3-p5"],["11:15","sax3-p5"]] },
+  { name: "Sax 4",
+    cues: [["00:00","sax4-p1"],["02:30","sax4-p2"],["03:00","sax4-p2"],
+           ["03:30","sax4-p3"],["03:45","sax4-p3"],["07:10","sax4-p4"],
+           ["10:15","sax4-p5"],["11:00","sax4-p5"]] },
+];
+
+function toMs(mmss) {
+  const [m, s] = mmss.split(":").map(Number);
+  return (m * 60 + s) * 1000;
+}
+// pre-compute millisecond timestamps once
+PARTS.forEach(p => p.cues.forEach(c => c.at = toMs(c[0])));
+
+/* ---------- tabs ---------- */
+const tabsEl  = document.getElementById("tabs");
+const pageImg = document.getElementById("pageImg");
+let current = 0;
+
+PARTS.forEach((part, i) => {
+  const b = document.createElement("button");
+  b.innerHTML = `${part.name}<span class="dot"></span>`;
+  b.onclick = () => select(i);
+  tabsEl.appendChild(b);
+});
+
+/* page for a player at a given time = last cue passed */
+function pageAt(part, ms) {
+  let page = part.cues[0][1];
+  for (const cue of part.cues) {
+    if (cue.at <= ms) page = cue[1];
+  }
+  return page;
+}
+
+let lastShown = "";
+
+function select(i) {
+  current = i;
+  [...tabsEl.children].forEach((b, j) => b.classList.toggle("active", j === i));
+  updatePage();
+}
+
+function updatePage(flashIfChanged = false) {
+  const part = PARTS[current];
+  const page = pageAt(part, elapsed);
+  if (page !== lastShown) {
+    lastShown = page;
+    pageImg.src = page + ".svg";
+    pageImg.alt = page;
+    pageImg.onerror = () => {
+      pageImg.alt = `Could not load "${page}.svg" — check the name/path.`;
+    };
+    if (flashIfChanged) {
+      pageImg.classList.remove("turning");
+      void pageImg.offsetWidth;                   // restart the animation
+      pageImg.classList.add("turning");
+    }
+  }
+}
+
+/* ---------- timer ---------- */
+const clock    = document.getElementById("clock");
+const startBtn = document.getElementById("startBtn");
+const resetBtn = document.getElementById("resetBtn");
+const timerBox = document.getElementById("timerBox");
+
+let elapsed = 0;      // milliseconds
+let ticking = null;   // interval id
+
+const DOT_WINDOW = 5000;   // red dot: 5 s before cue -> 5 s after
+
+function render(ms) {
+  const total = Math.floor(ms / 1000);
+  const m = String(Math.floor(total / 60)).padStart(2, "0");
+  const s = String(total % 60).padStart(2, "0");
+  clock.textContent = `${m}:${s}`;
+}
+
+/* red dot active from 5 s before a cue until 5 s after it */
+function renderTurnDots(ms) {
+  PARTS.forEach((part, i) => {
+    const near = part.cues.some(
+      c => ms >= c.at - DOT_WINDOW && ms <= c.at + DOT_WINDOW
+    );
+    tabsEl.children[i].classList.toggle("turn", near);
+  });
+}
+
+function tick() {
+  const t0 = Date.now() - elapsed;
+  return setInterval(() => {
+    elapsed = Date.now() - t0;
+    render(elapsed);
+    renderTurnDots(elapsed);
+    updatePage(true);       // auto page turn, with a brief flash
+  }, 250);
+}
+
+function toggle() {
+  if (ticking) {
+    clearInterval(ticking);
+    ticking = null;
+    startBtn.textContent = "Start";
+    timerBox.classList.remove("running");
+  } else {
+    ticking = tick();
+    startBtn.textContent = "Pause";
+    timerBox.classList.add("running");
+  }
+}
+
+startBtn.onclick = toggle;
+resetBtn.onclick = () => {
+  clearInterval(ticking);
+  ticking = null;
+  elapsed = 0;
+  render(elapsed);
+  renderTurnDots(elapsed);
+  updatePage();
+  startBtn.textContent = "Start";
+  timerBox.classList.remove("running");
+};
+
+/* spacebar = start/pause, r = reset */
+document.addEventListener("keydown", (e) => {
+  if (e.code === "Space") { e.preventDefault(); toggle(); }
+  if (e.key === "r") resetBtn.onclick();
+});
+
+select(0);
+</script>
+</body>
+</html>
